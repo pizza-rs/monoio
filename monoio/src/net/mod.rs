@@ -20,7 +20,7 @@ use {
         Foundation::NO_ERROR,
         Networking::WinSock::{
             closesocket, ioctlsocket, socket, WSACleanup, WSAStartup, ADDRESS_FAMILY, FIONBIO,
-            INVALID_SOCKET, WINSOCK_SOCKET_TYPE,
+            INVALID_SOCKET, WINSOCK_SOCKET_TYPE, WSADATA,
         },
     },
 };
@@ -99,8 +99,13 @@ pub(crate) fn new_socket(
     domain: ADDRESS_FAMILY,
     socket_type: WINSOCK_SOCKET_TYPE,
 ) -> std::io::Result<RawSocket> {
+    // LOCAL BUILD PATCH (Windows): upstream passes `null_mut()` as the
+    // lpWSAData out-pointer; WSAStartup writes its ~400-byte WSADATA struct
+    // there, segfaulting the process on every socket creation. Point it at a
+    // real stack buffer instead.
+    let mut wsadata: WSADATA = unsafe { std::mem::zeroed() };
     let _: i32 = crate::syscall!(
-        WSAStartup(MAKEWORD(2, 2), std::ptr::null_mut()),
+        WSAStartup(MAKEWORD(2, 2), &mut wsadata),
         PartialEq::eq,
         NO_ERROR as _
     )?;
