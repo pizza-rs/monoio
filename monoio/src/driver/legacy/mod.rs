@@ -186,7 +186,14 @@ impl LegacyDriver {
         let token = inner.io_dispatch.insert(io);
 
         match inner.poll.register(state, mio::Token(token), interest) {
-            Ok(_) => Ok(token),
+            Ok(_) => {
+                let mut io = inner
+                    .io_dispatch
+                    .get(token)
+                    .expect("new socket registration");
+                io.as_mut().socket = state.inner.clone();
+                Ok(token)
+            }
             Err(e) => {
                 inner.io_dispatch.remove(token);
                 Err(e)
@@ -305,6 +312,14 @@ impl LegacyInner {
             Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
                 ref_mut.clear_readiness(direction.mask());
                 ref_mut.set_waker(cx, direction);
+                #[cfg(windows)]
+                if let Some(socket) = &ref_mut.socket {
+                    let interest = match direction {
+                        ready::Direction::Read => mio::Interest::READABLE,
+                        ready::Direction::Write => mio::Interest::WRITABLE,
+                    };
+                    inner.poll.rearm(socket, interest);
+                }
                 Poll::Pending
             }
             Err(e) => Poll::Ready(CompletionMeta {

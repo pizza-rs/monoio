@@ -25,6 +25,8 @@ use windows_sys::Win32::{
     System::IO::{OVERLAPPED, OVERLAPPED_ENTRY},
 };
 
+pub(crate) type SocketRegistration = Pin<Arc<Mutex<SockState>>>;
+
 pub struct Poller {
     is_polling: AtomicBool,
     cp: Arc<CompletionPort>,
@@ -151,6 +153,20 @@ impl Poller {
         } else {
             Err(std::io::ErrorKind::AlreadyExists.into())
         }
+    }
+
+    // AFD removes reported bits from user_evts. Only arm the direction that
+    // just returned WouldBlock, leaving the other direction's bits intact.
+    pub(crate) fn rearm(&self, socket: &SocketRegistration, interest: mio::Interest) {
+        let flags = interests_to_afd_flags(interest);
+        let mut state = socket.lock().unwrap();
+        if state.delete_pending || state.user_evts & flags == flags {
+            return;
+        }
+        state.user_evts |= flags;
+        drop(state);
+        // The owning driver drains this queue before its next poll.
+        self.queue_state(socket.clone());
     }
 
     pub fn reregister(

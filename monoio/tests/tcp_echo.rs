@@ -122,3 +122,36 @@ async fn echo_tfo() {
     let active_addr = rx.await.unwrap();
     assert_eq!(active.local_addr().unwrap(), active_addr);
 }
+
+#[cfg(windows)]
+#[monoio::test_all(timer_enabled = true)]
+async fn read_after_draining_socket() {
+    use std::{
+        future::{poll_fn, Future},
+        pin::pin,
+        task::Poll,
+        time::Duration,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut sender = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (mut receiver, _) = listener.accept().await.unwrap();
+
+    for value in 0..3 {
+        // Poll before sending so each read must wait for a fresh notification.
+        let mut read = pin!(receiver.read_exact(vec![0; 1]));
+        poll_fn(|cx| {
+            assert!(read.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        sender.write_all(vec![value]).await.0.unwrap();
+        let (result, buf) = monoio::time::timeout(Duration::from_secs(3), read)
+            .await
+            .expect("missing read readiness");
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(buf, [value]);
+    }
+}

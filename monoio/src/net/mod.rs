@@ -15,14 +15,8 @@ pub use tcp::{TcpConnectOpts, TcpListener, TcpStream};
 pub use unix::{Pipe, UnixDatagram, UnixListener, UnixStream};
 #[cfg(windows)]
 use {
-    std::os::windows::prelude::RawSocket,
-    windows_sys::Win32::{
-        Foundation::NO_ERROR,
-        Networking::WinSock::{
-            closesocket, ioctlsocket, socket, WSACleanup, WSAStartup, ADDRESS_FAMILY, FIONBIO,
-            INVALID_SOCKET, WINSOCK_SOCKET_TYPE, WSADATA,
-        },
-    },
+    std::os::windows::io::{IntoRawSocket, RawSocket},
+    windows_sys::Win32::Networking::WinSock::{ADDRESS_FAMILY, WINSOCK_SOCKET_TYPE},
 };
 
 // Copied from mio.
@@ -99,33 +93,9 @@ pub(crate) fn new_socket(
     domain: ADDRESS_FAMILY,
     socket_type: WINSOCK_SOCKET_TYPE,
 ) -> std::io::Result<RawSocket> {
-    // LOCAL BUILD PATCH (Windows): upstream passes `null_mut()` as the
-    // lpWSAData out-pointer; WSAStartup writes its ~400-byte WSADATA struct
-    // there, segfaulting the process on every socket creation. Point it at a
-    // real stack buffer instead.
-    let mut wsadata: WSADATA = unsafe { std::mem::zeroed() };
-    let _: i32 = crate::syscall!(
-        WSAStartup(MAKEWORD(2, 2), &mut wsadata),
-        PartialEq::eq,
-        NO_ERROR as _
-    )?;
-    let socket = crate::syscall!(
-        socket(domain as _, socket_type, 0),
-        PartialEq::eq,
-        INVALID_SOCKET
-    )?;
-    crate::syscall!(
-        ioctlsocket(socket, FIONBIO, &mut 1),
-        PartialEq::ne,
-        NO_ERROR as _
-    )
-    .map(|_: i32| socket as RawSocket)
-    .inspect_err(|_| {
-        // If either of the `ioctlsocket` calls failed, ensure the socket is
-        // closed and return the error.
-        unsafe {
-            closesocket(socket);
-            WSACleanup();
-        }
-    })
+    // socket2 initializes Winsock once. Keep ownership until nonblocking
+    // setup succeeds so any error also closes the new socket.
+    let socket = socket2::Socket::new(i32::from(domain).into(), socket_type.into(), None)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket.into_raw_socket())
 }
