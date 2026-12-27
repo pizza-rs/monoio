@@ -4,6 +4,8 @@ use super::ready::{Direction, Ready};
 
 pub(crate) struct ScheduledIo {
     readiness: Ready,
+    #[cfg(all(windows, feature = "legacy"))]
+    pub(crate) socket: Option<super::legacy::iocp::SocketRegistration>,
 
     /// Waker used for AsyncRead.
     reader: Option<Waker>,
@@ -22,6 +24,8 @@ impl ScheduledIo {
     pub(crate) const fn new() -> Self {
         Self {
             readiness: Ready::EMPTY,
+            #[cfg(all(windows, feature = "legacy"))]
+            socket: None,
             reader: None,
             writer: None,
         }
